@@ -1,0 +1,36 @@
+﻿# Databases (generated artefacts)
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Secrets and local config
+.env
+.env.*
+*.local.yaml
+*.local.yml
+config/local*.yaml
+.streamlit/secrets.toml
+
+# Manual-upload drop folder and exports
+uploads/
+*.xlsx
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.bob/

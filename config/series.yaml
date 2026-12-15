@@ -1,0 +1,488 @@
+# Series registry for the India Capital Flow Monitor.
+#
+# STATUS: updated by sub-task 2 (source verification, 2026-12-14). Evidence and quoted terms are in
+# docs/sources.md. `verified: true` means the route, terms and fields/units were all confirmed on the
+# live source. `verified: false` means something is unconfirmed (see `notes`), or the source cannot be
+# obtained legitimately. A confirmed "no automated route" finding does NOT make a series verified.
+#
+# Adding a source or asset class = add an entry here plus a small fetcher. No schema change needed.
+#
+# Allowed values (enforced by db/schema.sql and tests/test_registry.py):
+#   frequency   : DAILY | WEEKLY | FORTNIGHTLY | MONTHLY | QUARTERLY
+#   metric_type : FLOW | LEVEL | PRICE | PROXY
+#   coverage    : High | Medium | Low
+#   unit        : see db/normalize.py (INR_CRORE, INR, USD_MILLION, USD, PERCENT, INDEX_POINTS, ...)
+#   access      : AUTOMATED (permitted scriptable route) | MANUAL_UPLOAD (user drops in the official file)
+#                 | NONE (no usable route found; series stays "No data")
+#   url         : where the data lives (documentation only; fetchers may build the real URL)
+# Coverage rule: High = type-correct, automated, confirmed. Medium = type-correct but manual upload,
+# or automated but price-only/low-precision. Low = proxy only, partial, no route found, or no data.
+# Rules: price moves are never FLOW. FII/DII (NSE) and FPI (NSDL) are separate series, never summed.
+# `is_primary: true` marks the series shown on the dashboard's domain row (one per domain that has series).
+
+version: 1
+
+domains:
+  - code: LISTED_EQUITIES
+    name: Listed equities
+    display_order: 1
+    coverage: Medium
+    coverage_note: >-
+      NSE FII/DII and NSDL FPI daily flows. Both sources forbid automated collection in their terms,
+      so both need manual upload. Was High before verification.
+    series:
+      - code: EQ_FII_NET_NSE
+        name: FII/FPI net buy/sell, cash market (NSE + BSE + MSEI combined)
+        frequency: DAILY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: NSE FII/FPI & DII trading activity
+        url: https://www.nseindia.com/reports/fii-dii
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        is_primary: true
+        notes: >-
+          NSE Terms of Use prohibit systematic or automated data collection. Page is JavaScript-rendered;
+          direct API call returned HTTP 301. Fields and units not confirmed from a real file (expected
+          INR crore buy/sell/net). The page covers NSE, BSE and MSEI combined.
+        verified: false
+      - code: EQ_DII_NET_NSE
+        name: DII net buy/sell, cash market (NSE + BSE + MSEI combined)
+        frequency: DAILY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: NSE FII/FPI & DII trading activity
+        url: https://www.nseindia.com/reports/fii-dii
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        notes: Same page and same restriction as EQ_FII_NET_NSE. Fields not confirmed from a real file.
+        verified: false
+      - code: EQ_FPI_NET_NSDL
+        name: FPI net investment in equity (NSDL, incl. primary market)
+        frequency: DAILY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: NSDL FPI Monitor
+        url: https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        notes: >-
+          Overlaps with NSE FII; kept as a separate series, never summed. NSDL states reproduction,
+          redistribution and transmission are strictly prohibited; "Export to Excel" is a session
+          postback, not a file URL. Columns seen: Gross Purchases, Gross Sales, Net Investment (Rs. Crore),
+          Net Investment US$ million. Latest day is provisional (T-day exchange data). Equity row
+          includes "Primary market & others", so it is wider than the exchange-only figure.
+        verified: false
+
+  - code: GOVERNMENT_BONDS
+    name: Government bonds
+    display_order: 2
+    coverage: Low
+    coverage_note: >-
+      NSDL does not split FPI debt into government and corporate. Only the FAR route is
+      government-securities-specific. CCIL yields: terms prohibit automated collection and copying
+      of non-downloadable content. Was Medium before verification.
+    series:
+      - code: GSEC_FPI_FAR_NET_NSDL
+        name: FPI net investment in Debt-FAR route (NSDL), partial proxy for government bonds
+        frequency: DAILY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: NSDL FPI Monitor
+        url: https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx
+        access: MANUAL_UPLOAD
+        coverage: Low
+        is_primary: true
+        notes: >-
+          FAR is a limit route, not a full government-bond total, so this understates FPI G-sec flows.
+          That FAR means government securities is from RBI circulars and was not re-verified here.
+          Same NSDL terms as EQ_FPI_NET_NSDL.
+        verified: false
+      - code: GSEC_10Y_YIELD
+        name: India government bond yield, 9Y-10Y benchmark bucket (CCIL)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: PERCENT
+        source: CCIL Tenorwise Indicative Yields
+        url: https://www.ccilindia.com/tenorwise-indicative-yields
+        access: NONE
+        coverage: Low
+        notes: >-
+          CCIL Terms of Use clause 4.8 prohibits automated data collection, and clause 5.2 prohibits
+          copying content that is not offered as a download. No download link was found, so even manual
+          copying is not allowed. Columns: Date, Tenor Bucket, Security, YTM (%). A yield move is a price
+          move, not a flow. The 9Y-10Y bucket is a benchmark security, not a constant-maturity 10-year yield.
+        verified: false
+
+  - code: CORPORATE_DEBT
+    name: Corporate debt
+    display_order: 3
+    coverage: Medium
+    coverage_note: >-
+      NSDL FPI debt flows (manual upload, all issuers mixed). SEBI bulletin gives outstanding
+      corporate bonds monthly (PDF, manual).
+    series:
+      - code: FPI_DEBT_NET_NSDL
+        name: FPI net investment in debt, General Limit + VRR, all issuers (NSDL)
+        frequency: DAILY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: NSDL FPI Monitor
+        url: https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        is_primary: true
+        notes: >-
+          NSDL does not split debt by issuer type, so this is not corporate-only (General Limit includes
+          government securities). Replaces the earlier CORPDEBT_FPI_NET_NSDL. Same NSDL terms as the
+          other NSDL series.
+        verified: false
+      - code: CORPBOND_OUTSTANDING_SEBI
+        name: Outstanding corporate bonds (SEBI Bulletin)
+        frequency: MONTHLY
+        metric_type: LEVEL
+        unit: INR_CRORE
+        source: SEBI Bulletin (monthly PDF)
+        url: https://www.sebi.gov.in/reports-and-statistics.html
+        access: MANUAL_UPLOAD
+        coverage: Low
+        notes: >-
+          Stock, not a flow. The bulletin quotes "Rs 61.9 lakh crore" as of October 2026; 1 lakh crore =
+          100000 crore. The PDF URL is not predictable and the listing is dynamic. SEBI terms page was not
+          located. Replaces CORPDEBT_SEBI_MONTHLY (the bulletin has no net investment figure).
+        verified: false
+
+  - code: MUTUAL_FUNDS
+    name: Mutual funds
+    display_order: 4
+    coverage: High
+    coverage_note: >-
+      AMFI monthly report downloads automatically (personal, non-commercial use). High for monthly data
+      only. SIP data not found.
+    series:
+      - code: MF_NET_FLOW_TOTAL
+        name: Mutual fund net inflow, all categories (AMFI Grand Total)
+        frequency: MONTHLY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: AMFI Monthly Report
+        url: https://portal.amfiindia.com/spages/am<mon><year>repo.xls
+        access: AUTOMATED
+        coverage: High
+        is_primary: true
+        notes: >-
+          Confirmed on amnov2026repo.xls: Grand Total net inflow -4178.72 crore. Column "Net Inflow
+          (+ve)/Outflow (-ve) ... (INR in crore)". Includes liquid and overnight funds, whose swings are
+          not retail flows. Match rows by label, not position. File is legacy .xls. AMFI terms: personal
+          and non-commercial use only; do not store a significant portion of the site.
+        verified: true
+      - code: MF_SIP_INFLOW
+        name: Monthly SIP contribution (AMFI)
+        frequency: MONTHLY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: AMFI (file not located)
+        url: https://www.amfiindia.com/research-information/amfi-monthly
+        access: MANUAL_UPLOAD
+        coverage: Low
+        notes: >-
+          The monthly .xls has no SIP data. Guessed SIP pages returned 404 and the sitemap shows no SIP
+          link. Source file not located, so the route is unknown.
+        verified: false
+      - code: MF_AUM_TOTAL
+        name: Mutual fund net assets under management, month-end (AMFI Grand Total)
+        frequency: MONTHLY
+        metric_type: LEVEL
+        unit: INR_CRORE
+        source: AMFI Monthly Report
+        url: https://portal.amfiindia.com/spages/am<mon><year>repo.xls
+        access: AUTOMATED
+        coverage: High
+        notes: >-
+          Confirmed on amnov2026repo.xls: Grand Total Net AUM 8888835.32 crore (column "Net Assets Under
+          Management as on ... (INR in crore)"). AUM includes market movement; a rise is not necessarily
+          inflow.
+        verified: true
+
+  - code: CASH_BANK_DEPOSITS
+    name: Cash and bank deposits
+    display_order: 5
+    coverage: Medium
+    coverage_note: >-
+      RBI Weekly Statistical Supplement. RBI serves its data files behind a human-verification CAPTCHA,
+      so manual upload only. A balance, not a flow.
+    series:
+      - code: BANK_DEPOSITS_AGG
+        name: Aggregate bank deposits (RBI WSS, Scheduled Commercial Banks - Business in India)
+        frequency: FORTNIGHTLY
+        metric_type: LEVEL
+        unit: INR_CRORE
+        source: RBI Weekly Statistical Supplement
+        url: https://www.rbi.org.in/Scripts/BS_viewWss.aspx
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        is_primary: true
+        notes: >-
+          WSS listing is readable (HTTP 200) but the XLSX/PDF files return a CAPTCHA, and
+          rbi.org.in/robots.txt returns HTTP 418. Not bypassed. Manual download is allowed by RBI's
+          copyright policy with acknowledgement. Fields, units and the true cadence (fortnightly bank
+          data inside a weekly publication) are not confirmed from a real file.
+        verified: false
+
+  - code: GOLD_SILVER
+    name: Gold and silver
+    display_order: 6
+    coverage: Medium
+    coverage_note: >-
+      International spot price via Frankfurter (not the Indian domestic price; roughly 12% lower on
+      2026-12-11, cause not verified). Gold ETF flows from AMFI monthly (automated).
+    series:
+      - code: GOLD_SPOT_INR_OZ
+        name: Gold spot price (INR per troy ounce, international)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: INR
+        source: Frankfurter API (blend of central-bank fixings, XAU/INR)
+        url: https://api.frankfurter.dev/v2/rates?base=XAU&quotes=INR
+        access: AUTOMATED
+        coverage: Medium
+        is_primary: true
+        notes: >-
+          Not the Indian domestic price (IBJA, paid API). Providers differ by about 2.9% (XAU/USD
+          3729.39 blend vs 3685.77 BNR on 2026-12-14), so the level is low precision. Weekend rows can be
+          carried-forward weekday values; drop them. Frankfurter publishes no terms or rate limit; use
+          gently and cache. To convert to per 10 g: INR/oz / 31.1035 * 10.
+        verified: true
+      - code: SILVER_SPOT_INR_OZ
+        name: Silver spot price (INR per troy ounce, international)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: INR
+        source: Frankfurter API (blend of central-bank fixings, XAG/INR)
+        url: https://api.frankfurter.dev/v2/rates?base=XAG&quotes=INR
+        access: AUTOMATED
+        coverage: Medium
+        notes: Same source and caveats as GOLD_SPOT_INR_OZ.
+        verified: true
+      - code: GOLD_ETF_NET_FLOW
+        name: Gold ETF net inflow (AMFI)
+        frequency: MONTHLY
+        metric_type: FLOW
+        unit: INR_CRORE
+        source: AMFI Monthly Report
+        url: https://portal.amfiindia.com/spages/am<mon><year>repo.xls
+        access: AUTOMATED
+        coverage: High
+        notes: >-
+          Confirmed on amnov2026repo.xls: row "Gold ETF" (under VII Exchange Traded Funds) net inflow
+          9076.77 crore. A "Silver ETF" row also exists. Same AMFI terms as the other AMFI series.
+        verified: true
+
+  - code: COMMODITIES
+    name: Commodities
+    display_order: 7
+    coverage: Low
+    coverage_note: >-
+      MCX returns HTTP 403 on every URL, including robots.txt and the terms page. No other Indian
+      commodity price source was verified. Was Medium before verification.
+    series:
+      - code: COMMODITY_MCX_INDEX
+        name: MCX commodity index
+        frequency: DAILY
+        metric_type: PRICE
+        unit: INDEX_POINTS
+        source: MCX (blocked)
+        url: https://www.mcxindia.com/market-data/index-values
+        access: NONE
+        coverage: Low
+        is_primary: true
+        notes: >-
+          Access Denied (Akamai) from a home IP; terms unreadable. Not bypassed. International
+          commodity price series were not evaluated and are a possible later substitute.
+        verified: false
+
+  - code: CURRENCY_FX
+    name: Currency and FX
+    display_order: 8
+    coverage: High
+    coverage_note: >-
+      USD/INR from ECB reference rates (automated, cite ECB). RBI forex reserves need manual upload.
+    series:
+      - code: USDINR
+        name: USD/INR exchange rate (ECB reference cross rate)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: INR
+        source: ECB euro foreign exchange reference rates
+        url: https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip
+        access: AUTOMATED
+        coverage: High
+        is_primary: true
+        notes: >-
+          Derived: USD/INR = EUR/INR / EUR/USD (100.0040 / 1.0820 = 92.42 on 2026-12-11). ECB terms:
+          free use if accurate and the ECB is cited as source. Business days only; N/A on holidays, which
+          stay missing. This is not the RBI/FBIL reference rate (FBIL data stopped 2026-12-07).
+        verified: true
+      - code: FOREX_RESERVES
+        name: India foreign exchange reserves (RBI WSS)
+        frequency: WEEKLY
+        metric_type: LEVEL
+        unit: USD_MILLION
+        source: RBI Weekly Statistical Supplement
+        url: https://www.rbi.org.in/Scripts/BS_viewWss.aspx
+        access: MANUAL_UPLOAD
+        coverage: Medium
+        notes: >-
+          Same CAPTCHA and robots situation as BANK_DEPOSITS_AGG. Reserves change with valuation as well
+          as flows. Unit (USD million) is an expectation, not confirmed from a file.
+        verified: false
+
+  - code: REITS_INVITS
+    name: REITs and InvITs
+    display_order: 9
+    coverage: Low
+    coverage_note: >-
+      No permitted automated source for listed unit prices was found (NSE terms prohibit automation;
+      BSE API and Yahoo Finance block requests). SEBI bulletin gives funds raised monthly (PDF, manual).
+      Was Medium before verification.
+    series:
+      - code: REIT_PRICE_INDEX
+        name: Listed REIT/InvIT price (user-supplied export)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: INR
+        source: None found (manual upload from a broker or exchange export)
+        url: n/a
+        access: MANUAL_UPLOAD
+        coverage: Low
+        is_primary: true
+        notes: >-
+          No source chosen. Which REIT/InvIT or index to track is undecided. NSE terms prohibit
+          automation; BSE API returned 403; Yahoo returned "OFFLIMITS"; niftyindices.com terms and a
+          REIT/InvIT download were not located.
+        verified: false
+      - code: REIT_INVIT_FUNDS_SEBI_M
+        name: REIT/InvIT funds mobilised (SEBI Bulletin)
+        frequency: MONTHLY
+        metric_type: PROXY
+        unit: INR_CRORE
+        source: SEBI Bulletin (monthly PDF)
+        url: https://www.sebi.gov.in/reports-and-statistics.html
+        access: MANUAL_UPLOAD
+        coverage: Low
+        notes: >-
+          October 2026 bulletin: REITs/InvITs 1115 crore in the month, 14435 crore FY-to-date (source
+          SEBI, BSE, NSE). Primary issuance, not secondary-market flows. Replaces the earlier quarterly
+          REIT_INVIT_SEBI_Q. SEBI terms page was not located.
+        verified: false
+
+  - code: REAL_ESTATE
+    name: Real estate
+    display_order: 10
+    coverage: Low
+    coverage_note: >-
+      NHB RESIDEX housing price index, quarterly. The press-release PDF gives growth rates only, not
+      index levels. A price proxy, not a capital flow.
+    series:
+      - code: RESIDEX_INDEX
+        name: NHB RESIDEX housing price index (HPI at assessment prices)
+        frequency: QUARTERLY
+        metric_type: PROXY
+        unit: INDEX_POINTS
+        source: NHB RESIDEX
+        url: https://residex.nhbonline.org.in/
+        access: MANUAL_UPLOAD
+        coverage: Low
+        is_primary: true
+        notes: >-
+          The site is a JavaScript app. The Apr-Jun 2026 press release (PDF) states 50-city HPI +7.0% y/y
+          and +2.7% q/q but not the index level. The registry unit is INDEX_POINTS, so levels would need
+          the app's data, whose API was not inspected. RESIDEX Disclaimer page not read; the NHB main
+          site's copyright policy (free reproduction with acknowledgement) is on a different domain.
+        verified: false
+
+  - code: FARMLAND_TIMBERLAND
+    name: Farmland and timberland
+    display_order: 11
+    coverage: Low
+    coverage_note: No reliable public source. Shown greyed out as "No data".
+    series: []
+
+  - code: PE_VC
+    name: Private equity and venture capital
+    display_order: 12
+    coverage: Low
+    coverage_note: >-
+      SEBI bulletin gives all-AIF totals, cumulative, quarterly. No Category I/II split was found.
+      Commitments are a proxy for activity.
+    series:
+      - code: AIF_COMMITMENTS_SEBI_Q
+        name: AIF commitments raised, all categories, cumulative (SEBI Bulletin)
+        frequency: QUARTERLY
+        metric_type: PROXY
+        unit: INR_CRORE
+        source: SEBI Bulletin (monthly PDF)
+        url: https://www.sebi.gov.in/reports-and-statistics.html
+        access: MANUAL_UPLOAD
+        coverage: Low
+        is_primary: true
+        notes: >-
+          Nov 2026 bulletin: commitments Rs 18.7 lakh crore, funds raised 8.0, investments made 7.5 (end
+          Sep 2026). Cumulative stock, so a quarterly change must be computed. All AIF categories
+          together, not PE/VC alone. Replaces AIF_CAT_I_II_COMMITMENTS.
+        verified: false
+
+  - code: PRIVATE_CREDIT
+    name: Private credit
+    display_order: 13
+    coverage: Low
+    coverage_note: >-
+      No Category II debt-oriented AIF figure was found in any source checked. Shown as "No data".
+    series:
+      - code: AIF_CAT_II_DEBT
+        name: AIF Category II debt-oriented investment (SEBI)
+        frequency: QUARTERLY
+        metric_type: PROXY
+        unit: INR_CRORE
+        source: None found
+        url: n/a
+        access: NONE
+        coverage: Low
+        is_primary: true
+        notes: >-
+          The SEBI bulletin gives all-AIF totals only. No category-wise or debt-oriented AIF file was
+          located.
+        verified: false
+
+  - code: CRYPTO
+    name: Crypto
+    display_order: 14
+    coverage: Medium
+    coverage_note: >-
+      Price only; no real flow data. BTC/USD from Coin Metrics via Frankfurter (CC BY-NC 4.0,
+      non-commercial).
+    series:
+      - code: BTC_USD_PRICE
+        name: Bitcoin price (USD, Coin Metrics reference rate)
+        frequency: DAILY
+        metric_type: PRICE
+        unit: USD
+        source: Coin Metrics via Frankfurter API (providers=cm)
+        url: https://api.frankfurter.dev/v2/rates?providers=cm&base=BTC&quotes=USD
+        access: AUTOMATED
+        coverage: Medium
+        is_primary: true
+        notes: >-
+          Always pin providers=cm; the unpinned blend gave a different value. Includes weekends. Coin
+          Metrics data is CC BY-NC 4.0 (attribute, non-commercial only). Frankfurter publishes no terms or
+          rate limit; use gently and cache. USD only; INR would have to be derived with the ECB USD/INR.
+          Rejected: Coinbase (inconsistent), CoinGecko (key and attribution regime), Coin Metrics GitHub
+          CSV (stale since 2026-05-23).
+        verified: true
+
+  - code: ART_COLLECTIBLES
+    name: Art and collectibles
+    display_order: 15
+    coverage: Low
+    coverage_note: No reliable public source. Shown greyed out as "No data".
+    series: []
