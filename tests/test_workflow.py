@@ -26,9 +26,15 @@ def test_daily_workflow_uses_github_hosted_runner_and_minimal_permissions():
 def test_workflow_runs_tests_before_fetch_and_persists_database():
     steps = load_workflow()["jobs"]["update"]["steps"]
     names = [step.get("name") for step in steps]
+    actions = {step["uses"] for step in steps if "uses" in step}
     assert names.index("Install dependencies and run tests") < names.index("Fetch permitted automated sources")
     assert names.index("Fetch permitted automated sources") < names.index("Persist database to data branch")
     assert names.index("Persist database to data branch") < names.index("Upload database artifact")
+    assert actions == {
+        "actions/checkout@v7",
+        "actions/setup-python@v7",
+        "actions/upload-artifact@v7",
+    }
     assert "git push origin \"$commit:refs/heads/data\"" in WORKFLOW_PATH.read_text(encoding="utf-8")
 
 
