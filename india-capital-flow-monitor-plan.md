@@ -132,7 +132,8 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   - **Failure isolation and `fetch_log`:** one row per source per run: `SUCCESS`, `PARTIAL` (some data stored, some of the source failed), `FAILED` or `SKIPPED`, with rows fetched, inserted and updated, and a short generic error message (no URLs with tokens, no stack traces). A `PARTIAL` or `FAILED` source never stops the others. `fetch_log.series_id` is NULL (source-level rows). A fetcher runs only if the registry marks all its series `AUTOMATED`; otherwise it is logged `SKIPPED`.
   - **The `access` key (open note from sub-task 2) is resolved by reading it from the YAML,** via `db.registry.series_access()`. No DB column was added, because `access` is how a series is obtained, not data. A test asserts that the fetchers' series are exactly the registry's `AUTOMATED` series.
   - **`.xls` reader decision:** `python-calamine==0.10.0` (MIT, released 2026-11-27, no dependencies, no known vulnerabilities, wheels for all platforms) is added to `requirements.txt`. `xlrd` is not used. Evidence is in `docs/dependencies.md`.
-  - **AMFI finding that changes `docs/sources.md`:** the worksheet name is **not stable**. Nov and Aug 2026 use `MCR_MonthlyReport`, Jul 2026 uses `MCR`, Jun 2026 uses `MCR Monthly Report`. The fetcher therefore finds the sheet by its header row ("Scheme Name"), then rows by label ("Grand Total", "Gold ETF") and columns by header text, and checks that the "as on" date in the header equals the requested month-end and that the unit says "INR in crore". A month that fails is retried on the next run (the fetcher works from stored dates, not from the latest date).
+  - **AMFI worksheet and header variation:** the worksheet name is **not stable**. Nov and Aug 2026 use `MCR_MonthlyReport`, Jul 2026 uses `MCR`, Jun 2026 uses `MCR Monthly Report`. The fetcher selects the worksheet by the complete `Scheme Name`, `Net Inflow` and `Net AUM` header, detects the scheme-label column dynamically, then locates `Grand Total` and `Gold ETF` by label. It checks that the "as on" date equals the requested month-end and that units say "INR in crore". A month that fails is retried on the next run.
+  - **Actions AMFI failure (2026-12-18):** user-triggered run #2 received a readable workbook, but the prior parser reported `scheme table sheet not found exactly once`; ECB and Frankfurter succeeded. The parser now tolerates a shifted scheme-label column and partial `Scheme Name` headers on a secondary sheet. Synthetic tests pass; the live layout needs confirmation by the next Actions run.
   - **Idempotency:** `UNIQUE (series_id, obs_date)` plus the upsert. A live re-run stored 0 new and 0 changed rows. A changed value or status is updated and the schema trigger writes `observation_revision`. Unchanged rows are not counted as updated.
   - **Missing is NULL:** ECB `N/A` in either currency column stores NULL (none occurred in the stored window, so this is covered by tests only). A null rate from Frankfurter stores NULL. No stored row has value 0. Days with no source row (ECB weekends and holidays) are absent, not carried forward.
   - **Status:** AMFI rows are `final`. ECB rows are `final`. Frankfurter rows dated today are `provisional` (a later run overwrites them). `download_date` is the run date (UTC).
@@ -178,7 +179,7 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   - Explicit thresholds in `db/quality.py`: >50% non-FLOW move, 100x scale change for any metric, and >8 scaled MADs after at least eight baseline changes. Unit mismatches use the registry-synced DB unit; revisions are counted from `observation_revision`.
   - `dashboard/data.py` reads revision and unit facts only. Summary, series details and coverage/health show quality status; Excel `History` includes `quality_status` and `Metadata` includes status and reasons. Quality uses the full series history even when an export date filter is applied.
   - Synthetic tests cover missing values, cadence gaps, stale data, revisions, unit errors, relative moves, scale jumps, MAD outliers and separate NSE/NSDL series. Dashboard/export regression tests verify the quality columns and that overlapping flows are not summed.
-  - Full suite: 216 passed with `-W error`. A real-history quality report was not run because `data/capital_flow.db` is absent from this checkout.
+  - Full suite: 217 passed with `-W error`. A real-history quality report was not run because `data/capital_flow.db` is absent from this checkout.
 
 ### 5. Change-indicator logic (green and red triangles)
 - **Intent:** Produce the up and down signal for each domain in a way that is honest about what is being compared.
@@ -245,7 +246,7 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   - 35 tests across `tests/test_export.py` and `tests/test_dashboard_data.py` read the workbook back (python-calamine) and compare it with the DB, check blanks, both filters, bad dates and hostile text.
   - **Run tests:** `.venv\Scripts\python.exe -m pytest -q -W error` gives 181 passed.
   - **Real data on 2026-12-14 (summary table):** **real data** for Mutual funds (AMFI), Gold and silver (international spot), Currency and FX (ECB USD/INR) and Crypto (BTC/USD). **"No data"** for the other 11 domains: Listed equities, Government bonds, Corporate debt, Cash and bank deposits, Commodities, REITs and InvITs, Real estate, Farmland and timberland, Private equity and venture capital, Private credit, Art and collectibles. 7 of 23 series have data; 16 do not.
-  - **Still not done:** sub-task 4 (validation), sub-task 8 (GitHub Actions, and the untested cloud-IP reachability), sub-task 9 (documentation), manual-upload parsers (still waiting for real NSE, NSDL, RBI and SEBI files).
+  - **Still outstanding:** manual-upload parsers need real NSE, NSDL, RBI and SEBI samples; the historical database is absent from this checkout. See the later completion notes for data-quality, automation and documentation status.
 
 ### 8. Daily automation
 - **Intent:** Make the update run every day without manual work.
@@ -271,7 +272,7 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   - `.github/workflows/daily-update.yml` schedules at 11:30 UTC (17:00 India Standard Time), also supports `workflow_dispatch`, and uses `ubuntu-latest`, Python 3.12, a 30-minute timeout, serialized runs and `contents: write` only.
   - Workflow order is install pinned requirements, run the full tests, restore the SQLite file from the `data` branch, run `python -m fetchers.run`, write the updated database to that branch, then upload a 90-day artifact. Source failures or partial results do not prevent successful data from being published; the job fails afterward to make the source problem visible.
   - Database persistence is separate from the source branch. `.gitignore` continues to exclude local `data/` and database files. The artifact is the convenient download for the local dashboard; see `docs/automation.md` for exact steps and the device-download caveat.
-  - `tests/test_workflow.py` parses the YAML and checks runner, permissions, schedule, test-before-fetch ordering and Node 24-compatible action majors (`checkout@v7`, `setup-python@v7`, `upload-artifact@v7`). The workflow was not triggered; cloud-IP reachability is unverified. Major tags are used rather than immutable SHAs.
+  - `tests/test_workflow.py` parses the YAML and checks runner, permissions, schedule, test-before-fetch ordering and Node 24-compatible action majors (`checkout@v7`, `setup-python@v7`, `upload-artifact@v7`). User-triggered run #2 completed persistence/artifact upload; ECB and Frankfurter succeeded, AMFI parsing failed. The revised parser awaits the next Actions run. Major tags are used rather than immutable SHAs.
   - Only registry series marked `AUTOMATED` are called. GitHub Actions does not override source terms: NSE/NSDL/CCIL restrictions, RBI CAPTCHA and MCX denial remain in force.
 
 ### 9. Documentation
@@ -287,7 +288,7 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
 - **Completion notes:**
   - Added `README.md` covering all 15 domains and current routes, metric and triangle semantics, coverage meanings, local setup, network guard and project limitations.
   - Added `docs/data-quality.md`, `docs/automation.md` and `docs/operations.md` for quality thresholds, Actions persistence/download, adding automated sources and writing upload parsers. Existing `docs/sources.md`, `docs/uploads.md` and `docs/dependencies.md` remain the detailed source, parser and dependency references.
-  - Local Markdown links were checked. No source was fetched and the Actions workflow was not triggered.
+  - Local Markdown links were checked. No source was fetched during documentation work; a later user-triggered Actions run contacted only registry-approved automated sources.
 
 ---
 

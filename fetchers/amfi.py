@@ -108,17 +108,22 @@ class AmfiMonthlyFetcher(Fetcher):
         return result
 
 
-def _header_index(rows: Rows) -> int | None:
-    return next(
-        (i for i, r in enumerate(rows) if len(r) > 1 and _norm(r[1]).lower().startswith("scheme name")),
-        None,
-    )
+def _header_location(rows: Rows) -> tuple[int, int] | None:
+    matches: list[tuple[int, int]] = []
+    for row_index, row in enumerate(rows):
+        cells = [_norm(cell).lower() for cell in row]
+        scheme_columns = [i for i, cell in enumerate(cells) if cell.startswith("scheme name")]
+        net_columns = [i for i, cell in enumerate(cells) if cell.startswith("net inflow")]
+        aum_columns = [i for i, cell in enumerate(cells) if cell.startswith("net assets under management as on")]
+        if len(scheme_columns) == len(net_columns) == len(aum_columns) == 1:
+            matches.append((row_index, scheme_columns[0]))
+    return matches[0] if len(matches) == 1 else None
 
 
 def find_report_sheet(sheets: dict[str, Rows]) -> Rows:
     """The sheet with the scheme table. AMFI has renamed it between months (e.g. 'MCR', 'MCR Monthly
     Report', 'MCR_MonthlyReport'), so it is found by its header row, not its name."""
-    matches = [rows for rows in sheets.values() if _header_index(rows) is not None]
+    matches = [rows for rows in sheets.values() if _header_location(rows) is not None]
     if len(matches) != 1:
         raise UnrecognisedLayoutError("scheme table sheet not found exactly once")
     return matches[0]
@@ -126,9 +131,10 @@ def find_report_sheet(sheets: dict[str, Rows]) -> Rows:
 
 def parse_month(rows: Rows, year: int, month: int) -> list[Observation]:
     """Extract the three series from the monthly sheet. Raises ParseError on any unexpected layout."""
-    header_index = _header_index(rows)
-    if header_index is None:
+    header_location = _header_location(rows)
+    if header_location is None:
         raise UnrecognisedLayoutError("header row not found")
+    header_index, scheme_col = header_location
     header = [_norm(c) for c in rows[header_index]]
 
     net_cols = [i for i, h in enumerate(header) if h.lower().startswith("net inflow")]
@@ -151,8 +157,8 @@ def parse_month(rows: Rows, year: int, month: int) -> list[Observation]:
     if reported != obs_date:
         raise ParseError("report date does not match the month requested")
 
-    grand = _single_row(rows[header_index + 1:], "grand total")
-    gold = _single_row(rows[header_index + 1:], "gold etf")
+    grand = _single_row(rows[header_index + 1:], "grand total", scheme_col)
+    gold = _single_row(rows[header_index + 1:], "gold etf", scheme_col)
 
     return [
         Observation(NET_FLOW, obs_date, _crore(grand, net_col), "final", "INR_CRORE"),
@@ -161,8 +167,8 @@ def parse_month(rows: Rows, year: int, month: int) -> list[Observation]:
     ]
 
 
-def _single_row(rows: Rows, label: str) -> list[Any]:
-    matches = [r for r in rows if len(r) > 1 and _norm(r[1]).lower() == label]
+def _single_row(rows: Rows, label: str, scheme_col: int) -> list[Any]:
+    matches = [r for r in rows if len(r) > scheme_col and _norm(r[scheme_col]).lower() == label]
     if len(matches) != 1:
         raise UnrecognisedLayoutError(f"row {label!r} not found exactly once")
     return matches[0]

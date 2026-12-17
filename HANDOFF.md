@@ -36,10 +36,10 @@ Core rules that every change must keep:
 | 5 | Change-indicator logic (triangles) | Done |
 | 6 | Dashboard | Done |
 | 7 | Excel export | Done |
-| 8 | Daily automation (GitHub Actions) | Workflow implemented; not triggered. Cloud-IP source reachability remains unverified. |
+| 8 | Daily automation (GitHub Actions) | Triggered on 2026-12-18; ECB and Frankfurter succeeded, AMFI parser failed. Database persistence and artifact upload completed. |
 | 9 | Documentation and README | Done; README and quality, automation and operations guides added. |
 
-Test state: `.venv\Scripts\python.exe -m pytest -q -W error` gives **216 passed**, no test warnings (checked 2026-12-18). Streamlit `AppTest` reports 0 exceptions, 6 tabs and 1 download button against the missing-database path.
+Test state: `.venv\Scripts\python.exe -m pytest -q -W error` gives **217 passed**, no test warnings (checked 2026-12-18). Streamlit `AppTest` reports 0 exceptions, 6 tabs and 1 download button against the missing-database path.
 
 ### Quality implementation
 
@@ -184,8 +184,11 @@ to delete.
 - Implemented in `.github/workflows/daily-update.yml`: 11:30 UTC schedule and manual dispatch, `ubuntu-latest`,
   Python 3.12, `contents: write`, concurrency and timeout. Tests run before fetch. SQLite persists on the
   `data` branch and is attached as a 90-day artifact. Failed/partial sources are summarized, successful rows
-  are still published, and the job then reports failure. Static workflow tests pass. The workflow has not
-  been triggered; cloud-IP access is unverified. Only registry `AUTOMATED` sources run; see `docs/automation.md`.
+  are still published, and the job then reports failure. Static workflow tests pass. User-triggered run #2
+  (2026-12-18, commit `8089634`) reached AMFI, ECB and Frankfurter; ECB and Frankfurter succeeded, while AMFI
+  failed with `scheme table sheet not found exactly once`. Persistence and artifact upload completed. The
+  parser now selects by the complete semantic header; it needs the next Actions run for live confirmation.
+  Only registry `AUTOMATED` sources run; see `docs/automation.md`.
 
 ### Sub-task 9: documentation
 
@@ -195,9 +198,9 @@ to delete.
 
 ### Finish
 
-- Done for this checkout: 216 tests pass with warnings treated as errors; Streamlit `AppTest` reports zero
-  exceptions, 6 tabs and 1 download button. Updated the plan and handoff. No live source request or workflow
-  run was made.
+- Done for this checkout: 217 tests pass with warnings treated as errors; Streamlit `AppTest` reports zero
+  exceptions, 6 tabs and 1 download button. The user-triggered Actions run confirmed ECB/Frankfurter access,
+  persisted the database and uploaded its artifact; AMFI parsing needs live re-verification after the fix.
 
 ## 8. Blocked on things from the user
 
@@ -205,7 +208,7 @@ to delete.
 - **Upload parsers** (NSE FII/DII, NSDL FPI, RBI WSS, SEBI bulletin, RESIDEX, REIT prices): need real sample
   files and confirmed units. Never guess a layout. See `docs/uploads.md`.
 - **V2 Excel tracker mapping:** the tracker `.xlsx` was never in the workspace.
-- **First real GitHub Actions run:** cloud-IP reachability of ECB, Frankfurter and AMFI is untested; run it from the Actions UI after the code is pushed to Market1.
+- **AMFI live confirmation:** the first Actions run retrieved a readable report but the previous parser did not find the expected sheet. The header-selection fix is tested synthetically and must be confirmed by another Actions run after push.
 - **Firm confirmation:** whether downloading the database from GitHub to the device fits the firm's rule.
 - Open decisions in the plan: written permission or licensed feeds for NSE, NSDL and CCIL; an IBJA
   subscription for domestic gold and silver; which REIT/InvIT to track; unread terms pages (SEBI, RESIDEX

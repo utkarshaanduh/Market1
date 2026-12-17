@@ -1,6 +1,7 @@
 # Data sources: verification report
 
-**Verification date:** 2026-12-14 (all findings below were observed live on this date).
+**Source and terms verification date:** 2026-12-14 (original findings below were observed live on this date).
+**Actions smoke test:** 2026-12-18, user-triggered run #2. ECB and Frankfurter fetchers succeeded; AMFI returned a readable workbook but the parser rejected its sheet/header layout. No other sources were called.
 **Scope:** sub-task 2 of the plan. Nothing here is a fetcher. This is the evidence that sub-task 3 builds on.
 
 ## How the checks were done
@@ -9,7 +10,7 @@
 - Identifying user agent: `CapitalFlowMonitor-verification/0.1`. No cookies, logins, sessions or form posts.
 - For each host: `robots.txt`, the terms/disclaimer page, the data page, and one sample file where a direct file URL existed.
 - No CAPTCHA, WAF block or "access denied" was bypassed. Where a source blocked the request, that is the finding.
-- Run from a residential Windows machine. **GitHub Actions (cloud IP) behaviour was not tested anywhere.** A block seen from a home IP will be worse from a cloud IP. A pass here is not proof that it passes from Actions. Sub-task 3 must test this.
+- Original source/terms checks ran from a residential Windows machine. The later Actions smoke test confirmed cloud-runner access to ECB and Frankfurter, and a readable AMFI workbook; AMFI parsing failed and is being corrected. Restricted or manual-only sources were not called. This smoke test does not re-verify source terms.
 
 ## Definitions
 
@@ -89,9 +90,9 @@ Headline: **nearly every official Indian flow source forbids or blocks automatio
 | Terms | https://www.amfiindia.com/terms-of-use. Permitted use: *"... for your personal and non-commercial use only"*. Prohibited: *"You shall not store electronically any significant portion of any part of the Site."* I found no clause on robots or automated download. Storing a few figures a month is not "a significant portion". **If the app is ever shared or used commercially, ask AMFI for written permission.** |
 | Frequency | Monthly. Published in the first days of the following month (the exact day was not measured). |
 | Fields and units (observed Nov 2026) | Columns: Sr, Scheme Name, No. of Schemes, No. of Folios, Funds Mobilized, Repurchase/Redemption, **Net Inflow (+ve)/Outflow (-ve)**, **Net Assets Under Management (month-end)**, Average Net AUM, segregated-portfolio count, segregated-portfolio AUM. Money columns are labelled **INR in crore**. Rows are grouped by category (Debt, Equity, Hybrid, Life Cycle, Solution Oriented, Index, ETFs, Overseas FoF) with sub-totals. Values used by the registry: `Grand Total` net inflow -4,178.72 crore, net AUM 8,888,835.32 crore. `Gold ETF` (under VII Exchange Traded Funds) net inflow 9,076.77 crore, net AUM 169,192.53 crore. A `Silver ETF` row also exists. |
-| GitHub Actions | Not tested. A cloud IP could still be blocked; needs a test run. |
+| GitHub Actions | 2026-12-18 run reached the source and returned a readable workbook, but AMFI parsing failed before storing rows. Header-selection fix awaits a new Actions run. |
 | Caveats | Match rows by label, not by position, because the layout has changed over the years. "Grand Total" nets liquid and overnight fund swings that are not retail flows, so an equity-only sub-total ("Sub Total - II") may be more telling. The sheet has **no SIP data**. AUM includes market movement, so a rise in AUM is not an inflow. The legacy `.xls` format needs a reader. See the dependency note in the plan. |
-| Sheet names (added in sub-task 3) | The worksheet name is **not stable** between months, which was found during the first live run: `MCR_MonthlyReport` (Aug and Nov 2026), `MCR` (Jul 2026), `MCR Monthly Report` (Jun 2026). The fetcher finds the sheet by its header row ("Scheme Name"), not by name. Rows ("Grand Total", "Gold ETF") and columns are matched by label. Months before June 2026 were not checked. `.xls` reader decision: see `docs/dependencies.md`. |
+| Sheet names and header detection | The worksheet name is **not stable**: `MCR_MonthlyReport` (Aug and Nov 2026), `MCR` (Jul 2026), `MCR Monthly Report` (Jun 2026). The fetcher selects the sheet by the complete `Scheme Name`, `Net Inflow` and `Net AUM` header, and detects the scheme-label column dynamically. Run #2 on 2026-12-18 did not match the live layout; the revised parser needs re-verification. Months before June 2026 were not checked. `.xls` reader decision: see `docs/dependencies.md`. |
 
 ### 3b. AMFI: SIP contributions (not found)
 
@@ -185,7 +186,7 @@ Headline: **nearly every official Indian flow source forbids or blocks automatio
 | Terms | https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html: *"... users of this website may make free use of the information obtained directly from it subject to the following conditions: When such information is distributed or reproduced, it must appear accurately and the ECB must be cited as the source."* Cite the ECB wherever the series is shown or exported. |
 | Frequency | Once per ECB business day. No values on weekends or TARGET holidays. Those days stay missing and must not be carried forward. |
 | Fields and units | Rates are quoted per 1 EUR. **USD/INR = EUR/INR ÷ EUR/USD** (a derived cross rate). Check: 100.0040 ÷ 1.0820 = 92.42, and the Frankfurter ECB-only call returned 92.43 for 2026-12-11. |
-| Caveats | This is an ECB-derived cross rate, **not the RBI or FBIL reference rate**. FBIL (Financial Benchmarks India) is available as a Frankfurter provider but its data stopped at 2026-12-07 with four missed publications, and FBIL's own terms were not reviewed, so it was not chosen. GitHub Actions: not tested. |
+| Caveats | This is an ECB-derived cross rate, **not the RBI or FBIL reference rate**. FBIL (Financial Benchmarks India) is available as a Frankfurter provider but its data stopped at 2026-12-07 with four missed publications, and FBIL's own terms were not reviewed, so it was not chosen. ECB fetch succeeded from GitHub Actions on 2026-12-18 (6 rows, 0 inserted because history already contained them). |
 
 ### 11. Gold, silver and Bitcoin: Frankfurter API (chosen, with caveats)
 
@@ -200,7 +201,7 @@ Headline: **nearly every official Indian flow source forbids or blocks automatio
 | Gold and silver | The default endpoint returns a **blend across central-bank fixings** (method: https://frankfurter.dev/methodology). Providers disagree: on 2026-12-14 XAU/USD was 3,729.39 (blend), 3,717.67 (NBP), 3,685.77 (BNR). The spread is about 2.9%, so the series is low precision. XAU on 12-11 and 12-12 had an identical USD rate, so **weekend values can be carried forward**; discard Saturday/Sunday rows or pin a provider that publishes only business days. |
 | Gold vs Indian price | The series is **international spot, not the Indian domestic price**. 346,056 INR/oz ÷ 31.1035 × 10 ≈ 111,260 INR per 10 g (2026-12-11), while IBJA's page showed 125,145 per 10 g for 999 gold in its 11/12/2026 row (AM/PM labelling was ambiguous). The ~12% gap probably reflects domestic duty and premium (cause not verified). Direction-of-change is meaningful, the level is not comparable. |
 | Bitcoin | Use `providers=cm` (Coin Metrics reference rate), **BTC/USD only**: 47,010.36 (12-10), 46,899.61 (12-11), 47,567.58 (12-12), 47,662.06 (12-13). It includes weekends. Licence for the Coin Metrics data: **CC BY-NC 4.0** (https://raw.githubusercontent.com/coinmetrics/data/master/LICENSE), so attribute and keep to non-commercial use. The unpinned blend gave a different number (47,600 on 12-10), so always pin the provider. CM does not supply INR, so INR would have to be derived with the ECB USD/INR on common dates. |
-| GitHub Actions | Not tested. |
+| GitHub Actions | Frankfurter fetch succeeded from GitHub Actions on 2026-12-18 (20 rows, 0 inserted because history already contained them). |
 
 ### 12. Candidates tried and rejected
 
@@ -240,7 +241,7 @@ These came from what the live sources actually provide:
 - **No permitted automated route:** NSE FII/DII, NSDL FPI, RBI (deposits, reserves), CCIL yields, SEBI bulletin, NHB RESIDEX, REIT/InvIT prices, MCX. Each needs a manual upload, written permission, or a paid vendor.
 - **No route found at all:** AMFI SIP, SEBI category-wise AIF (PE/VC and private credit), MCX commodity index.
 - **Fields not confirmed from a real file:** NSE, NSDL export, RBI, SEBI annexures, RESIDEX index levels. Sub-task 3's manual-upload loader should be written against sample files supplied by the user.
-- **GitHub Actions reachability untested** for every source.
+- **GitHub Actions reachability:** confirmed for ECB and Frankfurter; AMFI returned a readable file but its prior parser failed. Restricted/manual routes were not called. Other sources remain untested.
 - **Domestic gold/silver prices** need IBJA's subscription API or manual entry.
 - **Third-party dependency:** gold, silver and Bitcoin all rely on one open API (Frankfurter) with no published terms or SLA.
 - **Terms pages not read:** SEBI (not found), MCX (blocked), RESIDEX Disclaimer, FBIL, CCIL Data & Statistics User Guide.

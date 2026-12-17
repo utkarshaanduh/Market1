@@ -104,10 +104,19 @@ def test_amfi_month_with_only_some_series_stored_is_retried():
 def test_amfi_sheet_found_by_header_not_name():
     for name in ("MCR", "MCR Monthly Report", "MCR_MonthlyReport"):
         rows = workbook_rows(synthetic_amfi_xlsx())["MCR_MonthlyReport"]
-        obs = parse_month(amfi.find_report_sheet({name: rows, "NSR": [["Type", "Name of the Schemes"]]}), 2026, 11)
+        decoy = [["Sr", "Scheme Name", "Type"]]
+        obs = parse_month(amfi.find_report_sheet({name: rows, "NSR": decoy}), 2026, 11)
         assert len(obs) == 3
     with pytest.raises(UnrecognisedLayoutError):
         amfi.find_report_sheet({"NSR": [["Type", "Name of the Schemes"]]})
+
+
+def test_amfi_scheme_name_column_is_detected_by_header():
+    rows = workbook_rows(synthetic_amfi_xlsx())["MCR_MonthlyReport"]
+    shifted = [[None, *row] for row in rows]
+    obs = {o.series_code: o.value for o in parse_month(shifted, 2026, 11)}
+    assert obs["MF_NET_FLOW_TOTAL"] == pytest.approx(-4178.72)
+    assert obs["GOLD_ETF_NET_FLOW"] == pytest.approx(9076.77)
 
 
 def test_amfi_first_run_is_bounded():
