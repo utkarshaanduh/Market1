@@ -58,7 +58,7 @@ def _db_version() -> float:
 
 
 @st.cache_data(show_spinner=False)
-def load_all(_version: float):
+def load_all(db_version: float):
     """Everything the page needs, read once per DB change."""
     domains, series = dd.load_metadata()
     conn = dd.open_readonly(DB_PATH)
@@ -73,7 +73,7 @@ def load_all(_version: float):
 
 
 @st.cache_data(show_spinner=False)
-def make_export(_version: float, start: str | None, end: str | None, domain_codes: tuple[str, ...]) -> bytes:
+def make_export(db_version: float, start: str | None, end: str | None, domain_codes: tuple[str, ...]) -> bytes:
     conn = dd.open_readonly(DB_PATH)
     try:
         return export_workbook(conn, start=start, end=end, domain_codes=domain_codes)
