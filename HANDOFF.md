@@ -1,6 +1,6 @@
 # Handoff: India Capital Flow Monitor
 
-Written 2026-12-17 for an LLM (or person) continuing this work on another device. Read this file first,
+Written 2026-12-18 for an LLM (or person) continuing this work on another device. Read this file first,
 then `india-capital-flow-monitor-plan.md`, which is the source of truth for scope and per-sub-task
 completion notes. Where this file and the plan disagree, check the code and tests, then fix the document.
 
@@ -25,28 +25,25 @@ Core rules that every change must keep:
 - Each domain has a coverage label High, Medium or Low.
 - NSE FII/DII and NSDL FPI both describe foreign flows. They stay separate series and are **never summed**.
 
-## 2. Status of the nine sub-tasks (as of 2026-12-17)
+## 2. Status of the nine sub-tasks (as of 2026-12-18)
 
 | # | Sub-task | Status |
 |---|---|---|
 | 1 | Scaffold and data model | Done |
 | 2 | Source verification (`docs/sources.md`) | Done |
 | 3 | Fetchers and ingestion (`python -m fetchers.run`) | Done |
-| 4 | Validation and data-quality checks | **Pending. Not started: no files written.** |
+| 4 | Validation and data-quality checks | Done; computed statuses, dashboard/export integration and synthetic tests. Real DB scan unavailable in this checkout. |
 | 5 | Change-indicator logic (triangles) | Done |
 | 6 | Dashboard | Done |
 | 7 | Excel export | Done |
-| 8 | Daily automation (GitHub Actions) | **Pending. Not started.** The only partly done part is the network guard (section 3). |
-| 9 | Documentation and README | **Pending. Not started.** No `README.md` exists. |
+| 8 | Daily automation (GitHub Actions) | Workflow implemented; not triggered. Cloud-IP source reachability remains unverified. |
+| 9 | Documentation and README | Done; README and quality, automation and operations guides added. |
 
-Test state: `.venv\Scripts\python.exe -m pytest -q -W error` gives **194 passed**, no warnings (checked 2026-12-17).
+Test state: `.venv\Scripts\python.exe -m pytest -q -W error` gives **216 passed**, no test warnings (checked 2026-12-18). Streamlit `AppTest` reports 0 exceptions, 6 tabs and 1 download button against the missing-database path.
 
-### What exists instead of sub-task 4 (do not duplicate it)
+### Quality implementation
 
-`dashboard/indicators.py` has a minimal stale flag: latest `obs_date` against a per-frequency limit
-(daily 5 days, weekly 12, fortnightly 21, monthly 46, quarterly 137). It does not detect gaps, outliers,
-unit jumps or revisions, and the export has no quality column. Sub-task 4 should extend or replace that
-stale logic, not run beside it.
+`db/quality.py` computes statuses without writing to SQLite. Existing stale windows are reused. The dashboard and workbook show status/reasons; full details and thresholds are in `docs/data-quality.md`. Calendar-specific holidays are not modeled: non-BTC daily series count weekdays and tolerate up to two missed sessions. Quality findings on the historical database remain unverified because `data/capital_flow.db` is absent from this checkout.
 
 ## 3. HARD RULES from the user (they override anything else)
 
@@ -94,6 +91,7 @@ pandas with XlsxWriter, and tests read the workbook back with python-calamine.
 ```
 india-capital-flow-monitor-plan.md   plan + completion notes per sub-task (source of truth)
 HANDOFF.md                           this file
+README.md                            project overview, coverage, setup and semantics
 requirements.txt                     pinned: pandas 3.1.2, PyYAML 6.0.4, requests 2.34.2, streamlit 1.68.0,
                                      XlsxWriter 3.3.6, pytest 9.2.0, python-calamine 0.10.0
 pytest.ini                           pythonpath = ., testpaths = tests
@@ -102,12 +100,14 @@ config/series.yaml                   registry: 15 domains, 23 series (frequency,
 db/schema.sql                        tables: domain, series, observation, observation_revision, fetch_log
 db/database.py                       init_db, connect, upsert_observation (ON CONFLICT upsert)
 db/normalize.py                      parse_number, to_inr_crore, to_iso_date, units
+db/quality.py                        computed quality statuses and thresholds
 db/registry.py                       load/validate the YAML, series_access(), sync_registry()
 fetchers/                            base, http, guard, store, run, amfi, ecb, frankfurter, tables, uploads
 dashboard/                           app (Streamlit layout), data (read-only DB), display, indicators, export, terms
-docs/                                sources.md, uploads.md, dependencies.md
-tests/                               194 tests, all synthetic or mocked
-data/capital_flow.db                 the stored history (git-ignored, see section 6)
+docs/                                sources.md, uploads.md, dependencies.md, data-quality.md, automation.md, operations.md
+.github/workflows/daily-update.yml   scheduled hosted-runner fetch and DB persistence
+tests/                               216 tests, synthetic or mocked; workflow YAML is statically checked
+data/capital_flow.db                 historical DB is absent in this checkout (git-ignored)
 uploads/                             drop-folder for manual files (git-ignored, currently empty)
 ```
 
@@ -117,7 +117,7 @@ Quality statuses are meant to be computed, not stored.
 
 ## 5. What data really exists
 
-Stored 2026-12-14 (1,159 observations, 0 revisions, no NULL and no zero values):
+Historical snapshot from 2026-12-14 (1,159 observations, 0 revisions, no NULL and no zero values; the SQLite file is not present in this checkout):
 
 | Series | Rows | Date range | Notes |
 |---|---|---|---|
@@ -139,8 +139,7 @@ Why: almost every official Indian flow source forbids or blocks automation (deta
 the SEBI category-wise AIF figure have **no usable route**. Manual-upload parsers do not exist yet because no
 real sample file was available (`PARSERS` is empty; see `docs/uploads.md`).
 
-Observations from a read-only look at the stored data on 2026-12-17 (not yet part of any report; sub-task 4
-should confirm them):
+Observations from a read-only look at that historical database on 2026-12-17 (not rechecked here because the file is absent):
 
 - USDINR has six missing weekdays: 2025-12-25, 2025-12-26, 2026-01-01, 2026-04-03, 2026-04-06, 2026-05-01.
   They look like ECB non-publishing days. They must not be flagged as faults.
@@ -157,13 +156,9 @@ should confirm them):
    .venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
    The `.venv` folder is not portable; do not copy it.
-2. Get the code. `git` is initialised with one commit on `main` and an `origin` remote
-   (`https://github.com/utkarshaanduh/Market.git`). Whether the latest local state has been pushed was not
-   checked; compare `git status` and `git log` with the remote.
-3. **The database is not in git.** `.gitignore` ignores `data/`, `*.db`, `uploads/`, `*.xlsx` and `.bob/`. Copy
-   `data/capital_flow.db` (about 245 KB) across by hand, or the dashboard starts empty. Do not run the fetchers
-   on the new device to rebuild it (hard rule 1).
-4. Check: `.venv\Scripts\python.exe -m pytest -q -W error` should give 194 passed.
+2. The current local `origin` is `https://github.com/utkarshaanduh/Market1.git`; the old `Market` URL is retained as remote `market`. Local implementation changes have not been pushed. Push to Market1 only when requested by the user.
+3. **The database is not in the source branch.** The workflow persists it on the `data` branch and uploads a 90-day run artifact. Follow `docs/automation.md` to download it into local `data/`; without it, the dashboard starts empty. Do not run automatic fetchers on the device.
+4. Check: `.venv\Scripts\python.exe -m pytest -q -W error` should give 216 passed for this implementation.
 5. Run the dashboard (it only reads the database):
    ```
    .venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1
@@ -174,67 +169,43 @@ should confirm them):
 `.bob/inspect_db.py` is a throwaway read-only inspection script from this session. It is git-ignored and safe
 to delete.
 
-## 7. What is left, in the order the user asked for
+## 7. Implementation progress
 
 ### Sub-task 4: validation and data-quality checks
 
-- A pure-Python module (for example `db/quality.py`) that computes a status per series from the DB, not stored:
-  OK, STALE, MISSING (no data), GAPS (expected dates missing inside the history), REVISED (rows in
-  `observation_revision`), SUSPECT (outlier by a robust method such as median/MAD or a large relative jump, and
-  unit or scale jumps), each with a list of reasons. Missing is never zero.
-- Gaps must use the series frequency and its calendar. Weekends and non-publishing days must not be flagged for
-  daily market series. USDINR (ECB business days and holidays), gold and silver (weekdays only), and BTC
-  (every day) differ, and each must be documented.
-- Conservative thresholds in one config place. Reuse the stale logic from `dashboard/indicators.py`.
-- A check and test that NSE FII and NSDL FPI series are never summed or combined (domain roll-up and export),
-  with a documented overlap list.
-- Show quality in the dashboard (summary table, per-series detail, coverage and health panel). Add a quality
-  column and reasons to the Excel Metadata sheet, and a status column to the History sheet if it fits cleanly.
-  Existing tests (`tests/test_export.py` checks exact column lists) must be updated deliberately and kept passing.
-- Unit tests with synthetic data only. Run it read-only on the real database and report the findings.
+- Implemented. `db/quality.py` computes statuses and reasons; `dashboard/data.py` reads revision/unit facts;
+  dashboard and Excel show quality without writing to SQLite. See `docs/data-quality.md`. Synthetic coverage
+  includes cadence gaps, stale data, revisions, unit errors, relative changes, scale jumps, MAD outliers and
+  the NSE/NSDL no-summing rule. The historical database is absent from this checkout, so no real-data quality
+  report could be made.
 
 ### Sub-task 8: daily automation
 
-- Create `.github/workflows/daily-update.yml`: `schedule` cron (UTC, once a day after Indian market close) and
-  `workflow_dispatch`; `runs-on: ubuntu-latest` only; pinned latest-stable Python; pinned action versions
-  (full commit SHAs only if verifiable without network, otherwise the major tag, and say so); least-privilege
-  `permissions`; a concurrency group; a timeout; `pip install -r requirements.txt`; tests first, then
-  `python -m fetchers.run`, then publish the database. The `.github/` folder currently holds only unrelated
-  `modernize` files.
-- Choose and document how the database persists between runs (so history accumulates and re-writes stay
-  idempotent) and how the user gets the file for the local dashboard: workflow artifact, a data branch, or a
-  release asset, with the trade-offs and one recommendation. Make `.gitignore` consistent with the choice
-  (it currently ignores `data/` and `*.db`).
-- Make exit-code behaviour explicit. `fetchers.run` exits 1 if any source FAILED or was PARTIAL, but the job
-  must still publish what succeeded. Print a clear per-source summary.
-- Add a test that parses the workflow YAML and asserts: GitHub-hosted `runs-on`, no `self-hosted`, minimal
-  permissions, and tests before the fetch step. Do not trigger the workflow.
-- Record in the plan that cloud-IP reachability is unverified and the first Actions run is the test.
-- Give the user the exact steps to push and run it. Downloading the finished database from GitHub is not a
-  call to the data sources, but note it against the user's wording of the rule.
+- Implemented in `.github/workflows/daily-update.yml`: 11:30 UTC schedule and manual dispatch, `ubuntu-latest`,
+  Python 3.12, `contents: write`, concurrency and timeout. Tests run before fetch. SQLite persists on the
+  `data` branch and is attached as a 90-day artifact. Failed/partial sources are summarized, successful rows
+  are still published, and the job then reports failure. Static workflow tests pass. The workflow has not
+  been triggered; cloud-IP access is unverified. Only registry `AUTOMATED` sources run; see `docs/automation.md`.
 
 ### Sub-task 9: documentation
 
-`README.md` at the top level and pages in `docs/`: what the project is; the 15 domains and what data really
-exists (real, manual upload, no route); metric types and why price, AUM and open interest are not flows; the
-triangle logic; coverage labels; quality statuses; sources and terms (link to `docs/sources.md`, do not copy);
-the network rule, how the guard works and its limits; running the dashboard locally; how the daily job works
-and how to get the database; how to add a source or asset class; how to add an upload parser; limitations
-(missing is not zero, international spot gold, AMFI Grand Total includes liquid and overnight funds, no
-predictions yet). No marketing language and no unverified claims.
+- Implemented in `README.md`, `docs/data-quality.md`, `docs/automation.md` and `docs/operations.md`, alongside
+  the existing source, upload and dependency references. Local links were checked. Claims distinguish
+  configured routes from stored data; the local database is absent.
 
 ### Finish
 
-Run `.venv\Scripts\python.exe -m pytest -q -W error` (no warnings), confirm the dashboard still loads headlessly
-with Streamlit `AppTest`, mark sub-tasks 4, 8 and 9 done in the plan with completion notes, and list what is
-still blocked.
+- Done for this checkout: 216 tests pass with warnings treated as errors; Streamlit `AppTest` reports zero
+  exceptions, 6 tabs and 1 download button. Updated the plan and handoff. No live source request or workflow
+  run was made.
 
 ## 8. Blocked on things from the user
 
+- **Local historical database:** `data/capital_flow.db` is absent from this checkout; download the workflow artifact after the first successful Actions run if it is permitted by the applicable device policy.
 - **Upload parsers** (NSE FII/DII, NSDL FPI, RBI WSS, SEBI bulletin, RESIDEX, REIT prices): need real sample
-  files. Never guess a layout or a unit. Fail loudly on unrecognised columns. See `docs/uploads.md`.
+  files and confirmed units. Never guess a layout. See `docs/uploads.md`.
 - **V2 Excel tracker mapping:** the tracker `.xlsx` was never in the workspace.
-- **First real GitHub Actions run:** cloud-IP reachability of ECB, Frankfurter and AMFI is untested.
+- **First real GitHub Actions run:** cloud-IP reachability of ECB, Frankfurter and AMFI is untested; run it from the Actions UI after the code is pushed to Market1.
 - **Firm confirmation:** whether downloading the database from GitHub to the device fits the firm's rule.
 - Open decisions in the plan: written permission or licensed feeds for NSE, NSDL and CCIL; an IBJA
   subscription for domestic gold and silver; which REIT/InvIT to track; unread terms pages (SEBI, RESIDEX
@@ -258,7 +229,7 @@ still blocked.
 
 ## 10. Prompt to give the next LLM
 
-> Read `HANDOFF.md` and then `india-capital-flow-monitor-plan.md` before doing anything. Follow the hard rules in
-> section 3 of HANDOFF.md: no network access to any data source from this device, no changes to stored
-> observations, no new packages unless unavoidable. Then implement sub-tasks 4, 8 and 9 in that order, run
-> `.venv\Scripts\python.exe -m pytest -q -W error`, and update the plan and HANDOFF.md as you go.
+> Read `HANDOFF.md`, `india-capital-flow-monitor-plan.md` and `docs/automation.md` before changing the workflow.
+> Do not trigger Actions or push without explicit user instruction. Keep source calls on GitHub-hosted Actions,
+> and do not bypass source terms, CAPTCHAs or access blocks; use only registry routes marked AUTOMATED. Ask the
+> user for real sample files before writing upload parsers. The local historical database is currently absent.

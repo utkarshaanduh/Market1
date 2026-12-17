@@ -10,6 +10,7 @@ from dashboard import data as dd
 from dashboard.display import escape_md, format_pct, format_value, series_table, summary_table
 from dashboard.indicators import Direction, build_domain_rows, compute_indicator
 from db.database import init_db, upsert_observation
+from db.quality import QualityReport
 
 TODAY = date(2026, 12, 14)
 
@@ -160,6 +161,21 @@ def test_pipeline_health(tmp_path, conn):
     assert [(r.source, r.status) for r in health.recent_problems] == [("ECB", "PARTIAL"), ("AMFI", "FAILED")]
 
 
+def test_quality_facts_report_revisions_and_unit_mismatches(conn):
+    put(conn, "USDINR", "2026-12-11", 92.4)
+    put(conn, "USDINR", "2026-12-11", 92.5)
+    conn.execute(
+        "UPDATE observation SET unit = 'USD' WHERE series_id = "
+        "(SELECT series_id FROM series WHERE code = 'USDINR')"
+    )
+    conn.commit()
+
+    revisions, unit_mismatches = dd.load_quality_facts(conn)
+    assert revisions == {"USDINR": 1}
+    assert unit_mismatches == {"USDINR": 1}
+    assert dd.load_quality_facts(None) == ({}, {})
+
+
 # --- display -------------------------------------------------------------------------------------
 
 
@@ -203,6 +219,38 @@ def test_summary_table_shape_and_no_data_rows():
     assert not table.greyed[names.index("Mutual funds")]  # High coverage with data: not greyed
     assert not table.greyed[names.index("Currency and FX")]
     assert len(table.greyed) == 15 and len(table.directions) == 15
+
+
+def test_summary_quality_status_and_reasons_are_visible():
+    from dashboard.indicators import Point
+
+    points = {"USDINR": [Point("2026-12-10", 92.0), Point("2026-12-11", 92.1)]}
+    report = QualityReport("SUSPECT", ("Synthetic review reason.",))
+    frame = summary_table(_rows_with(points), {"USDINR": report}).frame
+    fx = frame[frame["Domain"] == "Currency and FX"].iloc[0]
+    assert fx["Quality"] == "SUSPECT"
+    assert "Synthetic review reason." in fx["Reason / note"]
+
+
+def test_overlapping_fii_and_fpi_series_are_never_summed():
+    from dashboard.indicators import Point
+
+    points = {
+        "EQ_FII_NET_NSE": [Point("2026-12-10", 100.0)],
+        "EQ_DII_NET_NSE": [Point("2026-12-10", 200.0)],
+        "EQ_FPI_NET_NSDL": [Point("2026-12-10", 300.0)],
+    }
+    rows = _rows_with(points)
+    equities = next(row for row in rows if row.domain.code == "LISTED_EQUITIES")
+    assert equities.primary.meta.code == "EQ_FII_NET_NSE"
+    assert [(item.meta.code, item.latest_value) for item in equities.series] == [
+        ("EQ_FII_NET_NSE", 100.0),
+        ("EQ_DII_NET_NSE", 200.0),
+        ("EQ_FPI_NET_NSDL", 300.0),
+    ]
+    frame = summary_table(rows).frame
+    listed = frame[frame["Domain"] == "Listed equities"].iloc[0]
+    assert listed["Latest value"].startswith("100.00")
 
 
 def test_stale_row_is_tagged_and_explained():

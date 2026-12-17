@@ -148,6 +148,37 @@ def load_points(conn: sqlite3.Connection | None) -> dict[str, list[Point]]:
     return points
 
 
+def load_quality_facts(conn: sqlite3.Connection | None) -> tuple[dict[str, int], dict[str, int]]:
+    """Return revision and stored-unit-mismatch counts by series code, without writing to the DB."""
+    if conn is None:
+        return {}, {}
+    try:
+        if not (_has_table(conn, "observation_revision") and _has_table(conn, "series")):
+            revisions: dict[str, int] = {}
+        else:
+            revisions = {
+                row["code"]: int(row["count"])
+                for row in conn.execute(
+                    "SELECT s.code, COUNT(*) AS count FROM observation_revision r "
+                    "JOIN series s ON s.series_id = r.series_id GROUP BY s.code"
+                )
+            }
+        if not (_has_table(conn, "observation") and _has_table(conn, "series")):
+            unit_mismatches: dict[str, int] = {}
+        else:
+            unit_mismatches = {
+                row["code"]: int(row["count"])
+                for row in conn.execute(
+                    "SELECT s.code, COUNT(*) AS count FROM observation o "
+                    "JOIN series s ON s.series_id = o.series_id "
+                    "WHERE o.unit != s.unit GROUP BY s.code"
+                )
+            }
+    except sqlite3.Error:
+        return {}, {}
+    return revisions, unit_mismatches
+
+
 def history_frame(points: Sequence[Point], start: str | None = None, end: str | None = None) -> pd.DataFrame:
     """Published (non-missing) points as a DataFrame indexed by date, filtered to [start, end] (ISO)."""
     rows = [

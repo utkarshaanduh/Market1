@@ -171,8 +171,14 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   4. Flag revisions to previously stored values.
   5. Add unit tests with sample data.
 - **Relevant Context:** Staleness rules depend on the frequency set in the registry.
-- **Status:** [ ] pending (deferred by the user on 2026-12-14; sub-tasks 5 to 7 were built first on the data already stored)
-- **What exists instead (NOT sub-task 4):** a minimal stale flag in `dashboard/indicators.py`. It only compares a series' latest `obs_date` with today against a per-frequency limit (daily 5 days, weekly 12, fortnightly 21, monthly 46, quarterly 137: the period plus a grace window). **It does NOT cover:** missing dates or gaps inside the history, outliers, unit or scale jumps, revisions to stored values, MISSING/REVISED/SUSPECT statuses, or a check that a value is plausible. The export carries no quality status column for the same reason. When sub-task 4 is built it should replace or extend `is_stale`, not run beside it.
+- **Status:** [x] done (2026-12-18)
+- **Completion notes:**
+  - `db/quality.py` computes `OK`, `STALE`, `MISSING`, `GAPS`, `REVISED` or `SUSPECT` with reasons. The status is derived at read time and is never stored; observations are not changed or discarded.
+  - Existing stale windows in `dashboard/indicators.py` are reused. Gaps follow series frequency: BTC expects every calendar day; other daily series count weekdays and tolerate up to two missed sessions; weekly and fortnightly use 14/28-day gaps; monthly and quarterly check missing periods. Source-specific holiday calendars are not available, so the two-session tolerance can hide genuine gaps.
+  - Explicit thresholds in `db/quality.py`: >50% non-FLOW move, 100x scale change for any metric, and >8 scaled MADs after at least eight baseline changes. Unit mismatches use the registry-synced DB unit; revisions are counted from `observation_revision`.
+  - `dashboard/data.py` reads revision and unit facts only. Summary, series details and coverage/health show quality status; Excel `History` includes `quality_status` and `Metadata` includes status and reasons. Quality uses the full series history even when an export date filter is applied.
+  - Synthetic tests cover missing values, cadence gaps, stale data, revisions, unit errors, relative moves, scale jumps, MAD outliers and separate NSE/NSDL series. Dashboard/export regression tests verify the quality columns and that overlapping flows are not summed.
+  - Full suite: 216 passed with `-W error`. A real-history quality report was not run because `data/capital_flow.db` is absent from this checkout.
 
 ### 5. Change-indicator logic (green and red triangles)
 - **Intent:** Produce the up and down signal for each domain in a way that is honest about what is being compared.
@@ -260,7 +266,13 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   - Limits of the guard: it stops accidental use. It does not stop someone who edits the code or sets the two variables by hand.
   - The 2026-12-14 runs in sub-tasks 2 and 3 did contact ECB, Frankfurter/Coin Metrics and AMFI from this device, and the stored values came from them. No live fetch has been run since the rule.
 
-- **Status:** [ ] pending
+- **Status:** [x] done (2026-12-18; first live Actions run still pending)
+- **Completion notes:**
+  - `.github/workflows/daily-update.yml` schedules at 11:30 UTC (17:00 India Standard Time), also supports `workflow_dispatch`, and uses `ubuntu-latest`, Python 3.12, a 30-minute timeout, serialized runs and `contents: write` only.
+  - Workflow order is install pinned requirements, run the full tests, restore the SQLite file from the `data` branch, run `python -m fetchers.run`, write the updated database to that branch, then upload a 90-day artifact. Source failures or partial results do not prevent successful data from being published; the job fails afterward to make the source problem visible.
+  - Database persistence is separate from the source branch. `.gitignore` continues to exclude local `data/` and database files. The artifact is the convenient download for the local dashboard; see `docs/automation.md` for exact steps and the device-download caveat.
+  - `tests/test_workflow.py` parses the YAML and checks runner, permissions, schedule and test-before-fetch ordering. The workflow was not triggered; cloud-IP reachability is unverified. Action references use major tags (`checkout@v4`, `setup-python@v5`, `upload-artifact@v4`), not independently verified immutable SHAs.
+  - Only registry series marked `AUTOMATED` are called. GitHub Actions does not override source terms: NSE/NSDL/CCIL restrictions, RBI CAPTCHA and MCX denial remain in force.
 
 ### 9. Documentation
 - **Intent:** Explain where the data comes from, how indicators are calculated, and what the system cannot tell you.
@@ -271,7 +283,11 @@ Domains with Low coverage still appear on the dashboard, greyed out, with the re
   3. Write the limitations section.
   4. Write the run and deploy instructions.
 - **Relevant Context:** All previous sub-tasks.
-- **Status:** [ ] pending
+- **Status:** [x] done (2026-12-18)
+- **Completion notes:**
+  - Added `README.md` covering all 15 domains and current routes, metric and triangle semantics, coverage meanings, local setup, network guard and project limitations.
+  - Added `docs/data-quality.md`, `docs/automation.md` and `docs/operations.md` for quality thresholds, Actions persistence/download, adding automated sources and writing upload parsers. Existing `docs/sources.md`, `docs/uploads.md` and `docs/dependencies.md` remain the detailed source, parser and dependency references.
+  - Local Markdown links were checked. No source was fetched and the Actions workflow was not triggered.
 
 ---
 

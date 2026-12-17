@@ -13,6 +13,7 @@ from typing import Sequence
 import pandas as pd
 
 from dashboard.indicators import Direction, DomainRow, SeriesIndicator
+from db.quality import QualityReport
 
 UNIT_LABELS = {
     "INR_CRORE": "INR crore",
@@ -33,7 +34,7 @@ GREY_TEXT = "#8c959f"
 
 SUMMARY_COLUMNS = [
     "#", "Domain", "Series", "Trend", "Latest value", "Change", "Change %", "What changed", "Flow sign",
-    "Type", "Frequency", "Last observation", "Coverage", "Flags", "Source", "Reason / note",
+    "Type", "Frequency", "Last observation", "Coverage", "Quality", "Flags", "Source", "Reason / note",
 ]
 
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~$&:])")
@@ -83,7 +84,9 @@ def flags_text(ind: SeriesIndicator) -> str:
     return ", ".join(flags)
 
 
-def _reason_text(ind: SeriesIndicator, domain_reason: str | None = None) -> str:
+def _reason_text(
+    ind: SeriesIndicator, domain_reason: str | None = None, quality: QualityReport | None = None
+) -> str:
     parts = []
     if ind.reason:
         parts.append(ind.reason)
@@ -95,10 +98,14 @@ def _reason_text(ind: SeriesIndicator, domain_reason: str | None = None) -> str:
         parts.append("Latest observation is older than this frequency allows; the change is not today's.")
     if ind.meta.coverage == "Low" and ind.has_data and not ind.reason and not domain_reason:
         parts.append("Low-coverage series.")
+    if quality:
+        parts.extend(quality.reasons)
     return " ".join(parts)
 
 
-def indicator_cells(ind: SeriesIndicator, domain_reason: str | None = None) -> dict[str, str]:
+def indicator_cells(
+    ind: SeriesIndicator, domain_reason: str | None = None, quality: QualityReport | None = None
+) -> dict[str, str]:
     """Display cells shared by the domain, series and mutual-fund tables."""
     unit = ind.meta.unit
     return {
@@ -112,9 +119,10 @@ def indicator_cells(ind: SeriesIndicator, domain_reason: str | None = None) -> d
         "Frequency": ind.meta.frequency.capitalize(),
         "Last observation": ind.latest_date or "\u2013",
         "Coverage": ind.meta.coverage,
+        "Quality": quality.status if quality else "Unknown",
         "Flags": flags_text(ind),
         "Source": ind.meta.source,
-        "Reason / note": _reason_text(ind, domain_reason),
+        "Reason / note": _reason_text(ind, domain_reason, quality),
     }
 
 
@@ -127,20 +135,24 @@ class StyledTable:
     greyed: tuple[bool, ...]
 
 
-def summary_table(rows: Sequence[DomainRow]) -> StyledTable:
+def summary_table(
+    rows: Sequence[DomainRow], quality_by_code: dict[str, QualityReport] | None = None
+) -> StyledTable:
     """One display row per domain. Domains without data show a grey dash and 'No data'."""
+    quality_by_code = quality_by_code or {}
     records: list[dict[str, str]] = []
     for row in rows:
         if row.primary is None:
             cells = {
                 "Trend": "\u2013", "Latest value": "No data", "Change": "\u2013", "Change %": "\u2013",
                 "What changed": "No data", "Flow sign": "", "Type": "\u2013", "Frequency": "\u2013",
-                "Last observation": "\u2013", "Coverage": row.domain.coverage, "Flags": "",
+                "Last observation": "\u2013", "Coverage": row.domain.coverage, "Quality": "MISSING", "Flags": "",
                 "Source": "\u2013", "Reason / note": row.reason or "",
             }
             series_name = "(no series defined)"
         else:
-            cells = indicator_cells(row.primary, row.reason)
+            quality = quality_by_code.get(row.primary.meta.code)
+            cells = indicator_cells(row.primary, row.reason, quality)
             cells["Coverage"] = row.domain.coverage  # the domain-level label, as in the plan
             series_name = row.primary.meta.name
         records.append({"#": str(row.domain.display_order), "Domain": row.domain.name, "Series": series_name, **cells})
@@ -151,12 +163,15 @@ def summary_table(rows: Sequence[DomainRow]) -> StyledTable:
 SERIES_COLUMNS = [c for c in SUMMARY_COLUMNS if c not in ("#", "Domain")]
 
 
-def series_table(indicators: Sequence[SeriesIndicator]) -> StyledTable:
+def series_table(
+    indicators: Sequence[SeriesIndicator], quality_by_code: dict[str, QualityReport] | None = None
+) -> StyledTable:
     """One display row per series (primary marked), used for sub-series and the mutual-fund view."""
+    quality_by_code = quality_by_code or {}
     records = []
     for ind in indicators:
         name = ind.meta.name + (" (primary)" if ind.meta.is_primary else "")
-        records.append({"Series": name, **indicator_cells(ind)})
+        records.append({"Series": name, **indicator_cells(ind, quality=quality_by_code.get(ind.meta.code))})
     frame = pd.DataFrame(records, columns=SERIES_COLUMNS)
     return StyledTable(
         frame, tuple(i.direction for i in indicators), tuple(i.meta.coverage == "Low" or not i.has_data for i in indicators)

@@ -27,6 +27,7 @@ from dashboard.display import escape_md, series_table, style_table, summary_tabl
 from dashboard.export import export_workbook  # noqa: E402
 from dashboard.indicators import Point, build_domain_rows  # noqa: E402
 from dashboard.terms import scope_note, terms_for  # noqa: E402
+from db.quality import QualityReport, assess_series  # noqa: E402
 
 DB_PATH = _ROOT / "data" / "capital_flow.db"
 TRIANGLE_NOTE = (
@@ -37,9 +38,9 @@ TRIANGLE_NOTE = (
     "only FLOW series are read as inflow or outflow."
 )
 STALE_NOTE = (
-    "'STALE' only means the latest observation date is older than the series' frequency allows "
-    "(daily 5 days, weekly 12, fortnightly 21, monthly 46, quarterly 137). It does not check for gaps, "
-    "outliers, unit jumps or revisions; those validation checks are not built yet."
+    "Quality is computed from stored observations, their frequency, recorded revisions and units. "
+    "Large moves are flagged for review, not changed or discarded. Weekday series tolerate up to two "
+    "missing sessions because source-specific holiday calendars are not available."
 )
 MF_CODES = ("MF_NET_FLOW_TOTAL", "MF_AUM_TOTAL", "GOLD_ETF_NET_FLOW", "MF_SIP_INFLOW")
 FPI_DII_CODES = ("EQ_FII_NET_NSE", "EQ_DII_NET_NSE", "EQ_FPI_NET_NSDL")
@@ -64,10 +65,11 @@ def load_all(_version: float):
     try:
         points = dd.load_points(conn)
         health = dd.load_pipeline_health(conn)
+        quality_facts = dd.load_quality_facts(conn)
     finally:
         if conn is not None:
             conn.close()
-    return domains, series, points, health, dd.db_status(DB_PATH)
+    return domains, series, points, health, quality_facts, dd.db_status(DB_PATH)
 
 
 @st.cache_data(show_spinner=False)
@@ -102,12 +104,16 @@ def date_range_picker(points: list[Point], key: str) -> tuple[str | None, str | 
     return ((hi - timedelta(days=days)).isoformat() if days else None), None
 
 
-def series_history(ind, points: list[Point], key: str) -> None:
+def series_history(
+    ind, points: list[Point], key: str, quality: QualityReport | None = None
+) -> None:
     meta = ind.meta
     st.markdown(f"**{escape_md(meta.name)}**")
     st.caption(
         escape_md(f"{meta.metric_type} | {meta.frequency.capitalize()} | {unit_label(meta.unit)} | Source: {meta.source}")
     )
+    if quality:
+        st.caption(escape_md(f"Quality: {quality.status}. {' '.join(quality.reasons)}"))
     note = scope_note(meta)
     if note:
         st.caption(escape_md(note))
@@ -134,7 +140,7 @@ def series_history(ind, points: list[Point], key: str) -> None:
         st.text(f"Verified route: {'yes' if meta.verified else 'no'}")
 
 
-def view_summary(rows) -> None:
+def view_summary(rows, quality_by_code) -> None:
     st.subheader("All 15 domains")
     st.info(TRIANGLE_NOTE)
     st.caption(STALE_NOTE)
@@ -143,10 +149,10 @@ def view_summary(rows) -> None:
         f"{with_data} of {len(rows)} domains have data. Greyed rows have Low coverage or no data; "
         "the reason is in the last column."
     )
-    show_table(summary_table(rows))
+    show_table(summary_table(rows, quality_by_code))
 
 
-def view_domain(rows, points_by_code) -> None:
+def view_domain(rows, points_by_code, quality_by_code) -> None:
     names = {r.domain.name: r for r in rows}
     chosen = st.selectbox("Domain", list(names), key="domain_pick")
     row = names[chosen]
@@ -155,26 +161,29 @@ def view_domain(rows, points_by_code) -> None:
     if not row.series:
         st.info(f"No data. {row.reason}")
         return
-    show_table(series_table(row.series))
+    show_table(series_table(row.series, quality_by_code))
     for ind in row.series:
         st.divider()
-        series_history(ind, points_by_code.get(ind.meta.code, []), key=f"hist_{ind.meta.code}")
+        series_history(
+            ind, points_by_code.get(ind.meta.code, []), key=f"hist_{ind.meta.code}",
+            quality=quality_by_code.get(ind.meta.code),
+        )
 
 
-def view_mutual_funds(indicators) -> None:
+def view_mutual_funds(indicators, quality_by_code) -> None:
     st.subheader("Mutual funds (AMFI monthly report)")
     st.caption(
         "Monthly data only. Net flow is a FLOW series; AUM is a LEVEL (it includes market movement, so a rise "
         "is not necessarily inflow). Gold ETF flow comes from the same AMFI report."
     )
     chosen = [indicators[c] for c in MF_CODES if c in indicators]
-    show_table(series_table(chosen))
+    show_table(series_table(chosen, quality_by_code))
     for ind in chosen:
         if not ind.has_data:
             st.info(f"{ind.meta.code}: No data. {ind.reason}")
 
 
-def view_fpi_dii(indicators, points_by_code) -> None:
+def view_fpi_dii(indicators, points_by_code, quality_by_code) -> None:
     st.subheader("FPI vs DII (daily net flows)")
     st.caption(
         "NSE FII and DII (all exchanges) and NSDL FPI overlap in what they describe. They are separate series "
@@ -186,7 +195,7 @@ def view_fpi_dii(indicators, points_by_code) -> None:
             "No data - waiting for NSE/NSDL upload. Both sources forbid automated collection, so the official "
             "files must be uploaded by hand. Nothing is estimated or filled in."
         )
-    show_table(series_table(chosen))
+    show_table(series_table(chosen, quality_by_code))
     with_data = [i for i in chosen if i.has_data]
     if with_data:
         merged = pd.concat(
@@ -195,7 +204,7 @@ def view_fpi_dii(indicators, points_by_code) -> None:
         st.line_chart(merged, height=260)
 
 
-def view_health(series, points_by_code, rows, health) -> None:
+def view_health(series, points_by_code, rows, health, quality_by_code) -> None:
     st.subheader("Data coverage and health")
     with_data_series = [s for s in series if any(p.value is not None for p in points_by_code.get(s.code, []))]
     c1, c2, c3 = st.columns(3)
@@ -210,12 +219,20 @@ def view_health(series, points_by_code, rows, health) -> None:
                 "Coverage": r.domain.coverage,
                 "Series with data": f"{sum(1 for i in r.series if i.has_data)} of {len(r.series)}",
                 "Primary series has data": "yes" if r.has_data else "no",
+                "Primary quality": quality_by_code.get(r.primary.meta.code).status
+                if r.primary and quality_by_code.get(r.primary.meta.code) else "MISSING",
                 "Reason / note": r.reason or "",
             }
             for r in rows
         ]
     )
     st.dataframe(coverage, hide_index=True, width="stretch")
+
+    st.markdown("**Quality status by series**")
+    quality_counts = pd.Series(
+        [report.status for report in quality_by_code.values()], dtype="string"
+    ).value_counts().rename_axis("Status").reset_index(name="Series")
+    st.dataframe(quality_counts, hide_index=True, width="stretch")
 
     st.markdown("**Latest fetch per source**")
     if health.last_run_by_source:
@@ -286,7 +303,7 @@ def main() -> None:
     st.set_page_config(page_title="India Capital Flow Monitor", layout="wide")
     st.title("India Capital Flow Monitor")
     version = _db_version()
-    domains, series, points_by_code, health, status = load_all(version)
+    domains, series, points_by_code, health, quality_facts, status = load_all(version)
 
     if status.state == "missing":
         st.warning(
@@ -299,6 +316,15 @@ def main() -> None:
         st.warning("The database has no observations yet. All domains show 'No data'.")
 
     today = datetime.now(timezone.utc).date()
+    revisions, unit_mismatches = quality_facts
+    quality_by_code = {
+        meta.code: assess_series(
+            meta, points_by_code.get(meta.code, ()), today,
+            revision_count=revisions.get(meta.code, 0),
+            unit_mismatch_count=unit_mismatches.get(meta.code, 0),
+        )
+        for meta in series
+    }
     rows = build_domain_rows(domains, series, points_by_code, today)
     indicators = {i.meta.code: i for r in rows for i in r.series}
     if status.state == "ok":
@@ -309,15 +335,15 @@ def main() -> None:
 
     tabs = st.tabs(["Summary", "Domain detail", "Mutual funds", "FPI vs DII", "Coverage and health", "Export"])
     with tabs[0]:
-        view_summary(rows)
+        view_summary(rows, quality_by_code)
     with tabs[1]:
-        view_domain(rows, points_by_code)
+        view_domain(rows, points_by_code, quality_by_code)
     with tabs[2]:
-        view_mutual_funds(indicators)
+        view_mutual_funds(indicators, quality_by_code)
     with tabs[3]:
-        view_fpi_dii(indicators, points_by_code)
+        view_fpi_dii(indicators, points_by_code, quality_by_code)
     with tabs[4]:
-        view_health(series, points_by_code, rows, health)
+        view_health(series, points_by_code, rows, health, quality_by_code)
     with tabs[5]:
         view_export(domains, points_by_code, version)
 

@@ -132,6 +132,29 @@ def test_metadata_sheet(filled):
     assert meta.loc["MF_NET_FLOW_TOTAL", "metric_type"] == "FLOW" and meta.loc["MF_NET_FLOW_TOTAL", "coverage"] == "High"
 
 
+def test_quality_status_is_exported_from_full_history(filled):
+    put(filled, "GOLD_SPOT_INR_OZ", "2026-12-13", 200000.0)
+    hist = read(export_workbook(filled, start="2026-12-14", now=NOW), HISTORY_SHEET)
+    gold = hist[hist["series_code"] == "GOLD_SPOT_INR_OZ"].iloc[0]
+    assert gold["quality_status"] == "SUSPECT"
+
+    meta = read(export_workbook(filled, now=NOW), METADATA_SHEET).set_index("series_code")
+    assert meta.loc["GOLD_SPOT_INR_OZ", "quality_status"] == "SUSPECT"
+    assert "moved more than" in meta.loc["GOLD_SPOT_INR_OZ", "quality_reasons"]
+    assert meta.loc["EQ_FII_NET_NSE", "quality_status"] == "MISSING"
+
+
+def test_overlapping_nse_and_nsdl_flows_stay_separate_in_export(conn):
+    put(conn, "EQ_FII_NET_NSE", "2026-12-10", 100.0)
+    put(conn, "EQ_FPI_NET_NSDL", "2026-12-10", 300.0)
+    history = read(
+        export_workbook(conn, domain_codes=["LISTED_EQUITIES"], now=NOW), HISTORY_SHEET
+    ).set_index("series_code")
+    assert history.loc["EQ_FII_NET_NSE", "value"] == 100.0
+    assert history.loc["EQ_FPI_NET_NSDL", "value"] == 300.0
+    assert len(history) == 2
+
+
 def test_empty_and_missing_database_still_export():
     xlsx = export_workbook(None, now=NOW)
     assert read(xlsx, HISTORY_SHEET).empty

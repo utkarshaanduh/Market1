@@ -27,19 +27,22 @@ from typing import Collection, Sequence
 
 import pandas as pd
 
-from dashboard.data import load_metadata
+from dashboard.data import load_metadata, load_points, load_quality_facts
 from dashboard.indicators import DomainMeta, SeriesMeta
 from dashboard.terms import terms_for
+from db.quality import QualityReport, assess_series
 
 HISTORY_SHEET = "History"
 METADATA_SHEET = "Metadata"
 
 HISTORY_COLUMNS = [
-    "series_code", "domain", "date", "value", "unit", "metric_type", "status", "source", "download_date",
+    "series_code", "domain", "date", "value", "unit", "metric_type", "status", "quality_status",
+    "source", "download_date",
 ]
 METADATA_COLUMNS = [
     "series_code", "series_name", "domain", "source", "url", "frequency", "coverage", "metric_type", "unit",
-    "notes", "terms_attribution", "verified", "observations_exported", "export_timestamp_utc",
+    "notes", "terms_attribution", "verified", "quality_status", "quality_reasons", "observations_exported",
+    "export_timestamp_utc",
 ]
 
 _FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
@@ -109,6 +112,19 @@ def build_frames(
     scope_codes = {s.code for s in scope}
     order = {s.code: i for i, s in enumerate(scope)}
 
+    points_by_code = load_points(conn)
+    revisions, unit_mismatches = load_quality_facts(conn)
+    quality_by_code: dict[str, QualityReport] = {
+        s.code: assess_series(
+            s,
+            points_by_code.get(s.code, ()),
+            now.astimezone(timezone.utc).date(),
+            revision_count=revisions.get(s.code, 0),
+            unit_mismatch_count=unit_mismatches.get(s.code, 0),
+        )
+        for s in scope
+    }
+
     records = [r for r in _read_rows(conn, start, end) if r["series_code"] in scope_codes]
     records.sort(key=lambda r: (order[r["series_code"]], r["obs_date"]))
     by_code = {s.code: s for s in scope}
@@ -122,6 +138,7 @@ def build_frames(
             "unit": [r["unit"] for r in records],
             "metric_type": [by_code[r["series_code"]].metric_type for r in records],
             "status": [r["status"] for r in records],
+            "quality_status": [quality_by_code[r["series_code"]].status for r in records],
             "source": [r["source"] for r in records],
             "download_date": pd.to_datetime([r["download_date"] for r in records], format="%Y-%m-%d"),
         },
@@ -145,6 +162,8 @@ def build_frames(
             "notes": s.notes or "",
             "terms_attribution": terms_for(s),
             "verified": _verified_text(s.verified),
+            "quality_status": quality_by_code[s.code].status,
+            "quality_reasons": "; ".join(quality_by_code[s.code].reasons),
             "observations_exported": counts.get(s.code, 0),
             "export_timestamp_utc": stamp,
         }
