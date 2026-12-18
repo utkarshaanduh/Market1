@@ -6,7 +6,7 @@ The order is dependency installation and the full test suite, database restore, 
 
 ## Source access boundary
 
-The fetcher runner consults `config/series.yaml` and only runs fetchers whose series are all marked `AUTOMATED`. `fetchers.guard.require_network()` additionally requires `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. Tests use mocked HTTP and the workflow itself has not yet been triggered, so cloud-IP reachability remains unverified.
+The fetcher runner consults `config/series.yaml` and only runs fetchers whose series are all marked `AUTOMATED`. `fetchers.guard.require_network()` additionally requires `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. The 2026-12-18 run reached ECB and Frankfurter successfully; AMFI's parser needed a layout fix and was subsequently updated.
 
 Current automated series are AMFI monthly reports, ECB-derived USD/INR, Frankfurter gold and silver spot rates, and BTC/USD through Frankfurter/Coin Metrics. Use remains subject to each source's terms and attribution requirements; AMFI and Coin Metrics are non-commercial. Frankfurter publishes no service-level guarantee.
 
@@ -15,6 +15,8 @@ GitHub Actions is not a way around website terms, CAPTCHA, WAF blocks, or access
 ## Database persistence and download
 
 The workflow reads the prior database from the `data` branch, runs idempotent upserts, and writes the new SQLite file as `capital_flow.db` at the root of that branch. It also uploads `capital-flow-db-<run number>` as a 90-day artifact. The branch is durable; the artifact is the convenient download for the local dashboard.
+
+For a public Streamlit Cloud deployment, the app reads the same branch with a read-only GitHub token stored in Streamlit Secrets. The app checks for updates hourly and does not make requests to financial data providers. See [deployment.md](deployment.md).
 
 To run an update manually:
 
@@ -27,4 +29,4 @@ To run an update manually:
 
 Artifact download is a GitHub download, not a call to a data source. If that distinction matters under a device or organization policy, confirm it before downloading. Manual upload files in the local `uploads/` folder are git-ignored and are not sent to Actions.
 
-The workflow uses major-version action tags (`@v4`, `@v5`), not immutable commit SHAs. Their current commit SHAs were not independently verified in this offline implementation; pin to verified SHAs before adopting a stricter supply-chain policy.
+The workflow uses Node 24-compatible major action tags (`checkout@v7`, `setup-python@v7`, `upload-artifact@v7`), not immutable commit SHAs. Pin verified SHAs before adopting a stricter supply-chain policy.

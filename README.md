@@ -1,6 +1,6 @@
 # India Capital Flow Monitor
 
-A local-first dashboard for tracking public market and capital-flow indicators across 15 investment domains. It stores observations in SQLite, compares each series with its previous published value, and exports history to Excel.
+A dashboard that runs locally or can be deployed publicly, for tracking market and capital-flow indicators across 15 investment domains. It stores observations in SQLite, compares each series with its previous published value, and exports history to Excel.
 
 ## Coverage
 
@@ -47,7 +47,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
-Open `http://127.0.0.1:8501`. The dashboard is read-only and never contacts data sources. The database is `data/capital_flow.db`; it is intentionally excluded from the source branch. A missing database is handled by showing all domains with `No data`.
+Open `http://127.0.0.1:8501`. Local mode reads `data/capital_flow.db` and does not contact financial data sources. The database is intentionally excluded from the source branch. Hosted mode downloads the database only from the private GitHub `data` branch; see [hosted deployment](docs/deployment.md).
 
 ## Data updates
 
@@ -55,12 +55,13 @@ The only automatic source requests are made by the GitHub-hosted runner in [the 
 
 Running on Actions does not override a source's terms or access controls. NSE, NSDL and CCIL routes with restrictions are not scraped or bypassed; RBI's CAPTCHA and MCX's access denial are not bypassed either. These series need written permission, a licensed route, or an allowed manual file. The workflow preserves the SQLite database on the `data` branch and attaches a 90-day downloadable artifact to each run. See [automation and database retrieval](docs/automation.md).
 
-The initial Actions run is still required to verify cloud-runner reachability for the permitted sources. This repository's workflow has not been triggered as part of implementation.
+The 2026-12-18 Actions run confirmed cloud-runner access to ECB and Frankfurter. AMFI returned a readable report but needed a parser correction; see the latest run notes in [sources.md](docs/sources.md). The hosted app retrieves the latest stored database from GitHub and does not contact those data sources itself.
 
 ## Project guides
 
 - [Data quality rules](docs/data-quality.md)
 - [Automation and database retrieval](docs/automation.md)
+- [Hosted deployment](docs/deployment.md)
 - [Adding a source or upload parser](docs/operations.md)
 - [Source verification and terms](docs/sources.md)
 - [Manual upload framework](docs/uploads.md)

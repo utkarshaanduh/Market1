@@ -3,9 +3,9 @@
 Run (bound to localhost only):
     .venv\\Scripts\\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1
 
-Read-only: the app reads data/capital_flow.db and config/series.yaml. It never fetches anything.
-Text from the registry or the database is shown through Streamlit text widgets or ``escape_md``; unsafe
-HTML is not used anywhere.
+The app reads data/capital_flow.db and config/series.yaml. Locally it never makes network requests;
+hosted mode retrieves only the published SQLite file from GitHub, never financial source data. Text from
+the registry or database is shown through Streamlit text widgets or ``escape_md``; unsafe HTML is not used.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ if str(_ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
+from streamlit.errors import StreamlitSecretNotFoundError  # noqa: E402
 
 from dashboard import data as dd  # noqa: E402
 from dashboard.display import escape_md, series_table, style_table, summary_table, unit_label  # noqa: E402
@@ -28,6 +29,7 @@ from dashboard.export import export_workbook  # noqa: E402
 from dashboard.indicators import Point, build_domain_rows  # noqa: E402
 from dashboard.terms import scope_note, terms_for  # noqa: E402
 from db.quality import QualityReport, assess_series  # noqa: E402
+from dashboard.remote_database import RemoteDatabaseError, download_database, install_database  # noqa: E402
 
 DB_PATH = _ROOT / "data" / "capital_flow.db"
 TRIANGLE_NOTE = (
@@ -45,6 +47,7 @@ STALE_NOTE = (
 MF_CODES = ("MF_NET_FLOW_TOTAL", "MF_AUM_TOTAL", "GOLD_ETF_NET_FLOW", "MF_SIP_INFLOW")
 FPI_DII_CODES = ("EQ_FII_NET_NSE", "EQ_DII_NET_NSE", "EQ_FPI_NET_NSDL")
 RANGES = {"Last 30 days": 30, "Last 90 days": 90, "Last 365 days": 365, "All": None}
+st.set_page_config(page_title="India Capital Flow Monitor", layout="wide")
 
 
 # --- Cached loaders (read-only) -----------------------------------------------------------------
@@ -55,6 +58,26 @@ def _db_version() -> float:
         return DB_PATH.stat().st_mtime
     except OSError:
         return 0.0
+
+
+@st.cache_data(show_spinner=False, ttl=3300)
+def _remote_database(token: str) -> bytes:
+    return download_database(token)
+
+
+def _refresh_hosted_database() -> str | None:
+    try:
+        github_secrets = st.secrets.get("github", {})
+    except StreamlitSecretNotFoundError:
+        return None
+    token = github_secrets.get("read_token") if hasattr(github_secrets, "get") else None
+    if not token:
+        return None
+    try:
+        install_database(_remote_database(token), DB_PATH)
+    except RemoteDatabaseError as exc:
+        return str(exc)
+    return None
 
 
 @st.cache_data(show_spinner=False)
@@ -300,16 +323,15 @@ def view_export(domains, points_by_code, version) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="India Capital Flow Monitor", layout="wide")
     st.title("India Capital Flow Monitor")
+    sync_error = _refresh_hosted_database()
+    if sync_error:
+        st.warning("Could not check for a newer hosted database. Showing the most recent available copy.")
     version = _db_version()
     domains, series, points_by_code, health, quality_facts, status = load_all(version)
 
     if status.state == "missing":
-        st.warning(
-            "No database found yet. All domains show 'No data'. "
-            "Run the pipeline first: .venv\\Scripts\\python.exe -m fetchers.run"
-        )
+        st.warning("No database is available yet. Configure the hosted GitHub read token or add a local database.")
     elif status.state == "unreadable":
         st.error("The database file could not be read. All domains show 'No data'.")
     elif status.state == "empty":
@@ -330,7 +352,7 @@ def main() -> None:
     if status.state == "ok":
         st.caption(
             f"Read from {status.observation_count:,} stored observations. "
-            "This page only reads the database; it never fetches data."
+            "This app does not contact financial data sources. Hosted mode refreshes its database from GitHub."
         )
 
     tabs = st.tabs(["Summary", "Domain detail", "Mutual funds", "FPI vs DII", "Coverage and health", "Export"])
@@ -348,4 +370,9 @@ def main() -> None:
         view_export(domains, points_by_code, version)
 
 
-main()
+@st.fragment(run_every="1h")
+def refreshable_main() -> None:
+    main()
+
+
+refreshable_main()
